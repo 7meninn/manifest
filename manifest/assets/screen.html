@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- data-device: phone | desktop | full.  Restyle freely: this is a frame, not a look. -->
+<html lang="en" data-device="full">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Canvas</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{font:16px/1.5 system-ui,sans-serif}
+  #screen{min-height:100%;position:relative}
+  [data-device=phone] body{display:grid;place-items:center;background:#d9dbe0}
+  [data-device=phone] #screen{width:390px;height:min(844px,96vh);min-height:0;overflow:auto;background:#fff;border-radius:44px;border:10px solid #111}
+  [data-device=desktop] body{display:grid;place-items:center;background:#8494a8}
+  [data-device=desktop] #screen{width:min(1100px,94vw);height:min(720px,90vh);min-height:0;overflow:auto;background:#fff;border-radius:10px;box-shadow:0 20px 60px #0006}
+  [data-manifest-busy] [data-act]{cursor:progress}
+</style>
+<!-- Put the idea's own visual language here so every reply can stay short. -->
+<style></style>
+</head>
+<body>
+<main id="screen"></main>
+<script>
+// Opening the thing is the first moment; the agent answers with the first screen.
+manifest.ready(({ replayed }) => { if (!replayed) manifest.send('open'); });
+</script>
+</body>
+</html>

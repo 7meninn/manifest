@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terminal</title>
+<style>
+  :root{--bg:#14161b;--fg:#d6d9e0;--accent:#7fd1ae}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--fg)}
+  body{font:14px/1.5 ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;overflow:auto;padding:16px 16px 80px}
+  .mf-line,.echo{white-space:pre-wrap;overflow-wrap:anywhere}
+  .prompt{color:var(--accent);white-space:pre}
+  #entry{display:flex}#entry[hidden]{display:none}
+  #in{flex:1;min-width:0;background:none;border:0;outline:0;color:inherit;font:inherit;padding:0;caret-color:var(--accent)}
+  #menu div[aria-selected=true]{color:var(--accent)}
+  .mf-black{color:#555b66}.mf-red{color:#f2777a}.mf-green{color:#8fd694}.mf-yellow{color:#f0c674}
+  .mf-blue{color:#7aa6f0}.mf-magenta{color:#cf9bea}.mf-cyan{color:#6cc7d9}.mf-white{color:#fff}.mf-gray{color:#838a97}
+  .mf-bold{font-weight:700}.mf-dim{opacity:.6}.mf-italic{font-style:italic}.mf-underline{text-decoration:underline}
+  .mf-inverse{background:var(--fg);color:var(--bg)}
+</style>
+</head>
+<body>
+<div id="log" role="log"></div>
+<div id="menu" role="listbox" hidden></div>
+<div id="entry"><span class="prompt" id="ps"></span><input id="in" aria-label="Command" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+<script>
+// Only terminal mechanics live here (echo, history, keys). All output comes from the agent.
+// The agent can: %% emit ps "~/app $ "                      change the shell prompt
+//                %% emit ask {"text":"Name: ","secret":false}   ask one question
+//                %% emit choose {"question":"Pick","options":["a","b"],"multi":false}
+let PS = '~/project $ ';
+const $ = id => document.getElementById(id), input = $('in'), past = [];
+let asking = null, choice = null, at = 0;
+
+const bottom = () => scrollTo(0, document.body.scrollHeight);
+manifest.onprint = bottom;
+function settle() {                     // show the right input for the current state
+  $('ps').textContent = asking ? asking.text : PS;
+  input.type = asking?.secret ? 'password' : 'text';
+  $('entry').hidden = manifest.busy || !!choice;
+  $('menu').hidden = !choice;
+  if (!$('entry').hidden && document.activeElement?.id !== 'manifest-dock') input.focus({ preventScroll: true });
+  bottom();
+}
+new MutationObserver(settle).observe(document.documentElement, { attributeFilter: ['data-manifest-busy'] });
+
+manifest.onEvent(e => {
+  if (e.type === 'feedback' || e.type === 'approve') return;
+  asking = choice = null;
+  if (e.type === 'interrupt' && e.data.during) {   // on replay, drop what the user never saw
+    const cut = manifest.out(e.data.during);
+    while (cut && cut.childElementCount > e.data.lines) cut.lastElementChild.remove();
+  }
+  const m = document.createElement('div');
+  m.dataset.moment = e.id;
+  if (e.type === 'command' || e.type === 'answer') {
+    const p = Object.assign(document.createElement('span'), { className: 'prompt', textContent: e.data.prompt });
+    const row = document.createElement('div');
+    row.className = 'echo';
+    row.append(p, e.data.text);
+    m.append(row);
+    if (e.type === 'command' && e.data.text) { past.push(e.data.text); at = past.length; }
+  }
+  const out = document.createElement('div');
+  out.dataset.out = '';
+  m.append(out);
+  $('log').append(m);
+  settle();
+});
+manifest.on('ps', t => { PS = t; settle(); });
+manifest.on('ask', q => { asking = q; settle(); });
+manifest.on('choose', q => { choice = { i: 0, picked: new Set(), ...q }; drawMenu(); settle(); });
+manifest.on('clear', () => { $('log').textContent = ''; });
+manifest.ready(settle);
+
+function drawMenu() {
+  $('menu').replaceChildren(manifest.styled(choice.question), ...choice.options.map((o, i) => {
+    const d = document.createElement('div');
+    d.role = 'option';
+    d.ariaSelected = i === choice.i;
+    d.textContent = `${i === choice.i ? '❯' : ' '} ${choice.multi ? (choice.picked.has(i) ? '◉ ' : '◯ ') : ''}${o}`;
+    return d;
+  }));
+}
+addEventListener('keydown', e => {
+  if (document.activeElement?.id === 'manifest-dock') return;
+  const ctrl = e.ctrlKey && !e.metaKey && !e.altKey;
+  if (ctrl && e.key === 'c' && !String(getSelection())) {
+    e.preventDefault();
+    if (manifest.playing || asking || choice) {
+      const last = [...document.querySelectorAll('[data-moment]')].at(-1);
+      manifest.interrupt();
+      manifest.send('interrupt', { during: last?.dataset.moment, lines: last && manifest.out(last.dataset.moment).childElementCount, visible: last?.innerText, typed: input.value });
+    }
+    input.value = '';
+    return;
+  }
+  if (ctrl && e.key === 'l') { e.preventDefault(); $('log').textContent = ''; return; }
+  if (choice) {
+    const n = choice.options.length;
+    if (e.key === 'ArrowDown') choice.i = (choice.i + 1) % n;
+    else if (e.key === 'ArrowUp') choice.i = (choice.i + n - 1) % n;
+    else if (e.key === ' ' && choice.multi) choice.picked.has(choice.i) ? choice.picked.delete(choice.i) : choice.picked.add(choice.i);
+    else if (e.key === 'Enter') {
+      const ids = choice.multi ? [...choice.picked].sort((a, b) => a - b) : [choice.i];
+      const q = choice;
+      manifest.send('answer', { prompt: q.question + ' ', text: ids.map(i => q.options[i]).join(', ') });
+    } else return;
+    e.preventDefault();
+    if (choice) drawMenu();
+  }
+});
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const text = input.value;
+    input.value = '';
+    if (manifest.busy) return;
+    if (asking) manifest.send('answer', { prompt: asking.text, text: asking.secret ? `(hidden, ${text.length} chars)` : text });
+    else if (text.trim()) manifest.send('command', { prompt: PS, text });
+  } else if (e.key === 'Tab') {
+    e.preventDefault();
+    if (!asking && !manifest.busy) manifest.send('tab', { text: input.value });
+  } else if (!asking && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    e.preventDefault();
+    at = Math.max(0, Math.min(past.length, at + (e.key === 'ArrowUp' ? -1 : 1)));
+    input.value = past[at] || '';
+  }
+});
+manifest.on('complete', t => { input.value = t; });
+document.addEventListener('click', e => { if (e.target.id !== 'manifest-dock' && !String(getSelection())) input.focus({ preventScroll: true }); });
+</script>
+</body>
+</html>
